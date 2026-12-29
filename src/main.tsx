@@ -1,5 +1,6 @@
 import "./legacyRuntime";
 import "./index.css";
+import "./tv"; // Android TV / 車機遙控器導航（乾淨版，無預置內容源）
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
