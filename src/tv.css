@@ -47,3 +47,27 @@ html.tv-mode ::-webkit-scrollbar {
   width: 0;
   height: 0;
 }
+
+/* KM1 舊 WebView（Chromium <105 無 :has、<86 無 :focus-visible）fallback：
+   播放器控件靠 :has(:focus-visible) 保活，舊引擎改 tv-mode 下常駐顯示，
+   避免遙控器焦點在控件上但控件透明看不見。 */
+@supports not selector(:has(*)) {
+  html.tv-mode .hpp-player-controls,
+  html.tv-mode .desktop-controls {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+  html.tv-mode .hpp-immersive-home .hpp-now-playing,
+  html.tv-mode .hpp-immersive-home .hpp-home-navigation,
+  html.tv-mode .hpp-immersive-home .hpp-home-hint {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+}
+/* backdrop-filter 舊引擎無效時底色本來就是 rgba，這裡再加深確保文字可讀 */
+@supports not (backdrop-filter: blur(1px)) {
+  html.tv-mode .hpp-now-playing button,
+  html.tv-mode .hpp-home-navigation button {
+    background: rgba(20, 21, 25, 0.85);
+  }
+}
