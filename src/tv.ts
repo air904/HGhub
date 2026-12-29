@@ -192,6 +192,134 @@ function adjustRange(input: HTMLInputElement, dir: 1 | -1) {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+/* ---- 播放層鍵位：控件隱藏或焦點不在控件上時，方向鍵直接控制播放 ----
+   原 App 的播放器鍵盤（Feed.tsx）只在焦點不在 button/input 上時生效，
+   TV 焦點幾乎都在控件上，快轉因此到不了。這裡補播放層：
+   左右快退/快轉 10 秒、上下音量、確認播放/暫停、頻道鍵換集、
+   C 字幕循環、S 倍速循環、E 選集、M 靜音。面板/彈窗/倍速選單開著時不攔。 */
+
+let osdTimer = 0;
+function osd(text: string) {
+  let el = document.getElementById("tv-osd");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "tv-osd";
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  el.classList.add("show");
+  window.clearTimeout(osdTimer);
+  osdTimer = window.setTimeout(() => el?.classList.remove("show"), 1300);
+}
+
+function playingVideo(): HTMLVideoElement | null {
+  const v = document.querySelector<HTMLVideoElement>("video");
+  if (!v || v.readyState < 1) return null;
+  const r = v.getBoundingClientRect();
+  return r.width > 200 && r.height > 100 ? v : null;
+}
+
+function panelOpen(): boolean {
+  return !!document.querySelector(
+    'dialog[open],[aria-modal="true"],.player-speed-menu,.desktop-dock-panel.is-open,.hg-player-sheet',
+  );
+}
+
+function clickByLabel(labels: string[]): boolean {
+  for (const label of labels) {
+    const btn = document.querySelector<HTMLButtonElement>(
+      `.desktop-controls button[aria-label="${label}"]:not([disabled])`,
+    );
+    if (btn) { btn.click(); return true; }
+  }
+  return false;
+}
+
+function setVolume(v: HTMLVideoElement, delta: number) {
+  const input = document.querySelector<HTMLInputElement>('.desktop-controls input[aria-label="音量"]');
+  const next = Math.min(1, Math.max(0, (input ? Number(input.value) : v.volume) + delta));
+  if (input) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, String(next));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  } else v.volume = next;
+  if (next > 0) v.muted = false;
+  osd(`音量 ${Math.round(next * 100)}%`);
+}
+
+function cycleSubtitle(v: HTMLVideoElement) {
+  const tracks = Array.from(v.textTracks);
+  if (!tracks.length) { osd("無字幕"); return; }
+  const cur = tracks.findIndex((t) => t.mode === "showing");
+  const next = cur + 1 >= tracks.length ? -1 : cur + 1;
+  tracks.forEach((t, i) => { t.mode = i === next ? "showing" : "disabled"; });
+  osd(next < 0 ? "字幕關閉" : `字幕 ${tracks[next].label || tracks[next].language || next + 1}`);
+  const sel = document.querySelector<HTMLSelectElement>('select[aria-label="字幕"]');
+  if (sel) {
+    sel.value = String(next);
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+}
+
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+function cycleSpeed(v: HTMLVideoElement) {
+  const i = SPEEDS.indexOf(v.playbackRate);
+  const next = SPEEDS[(i + 1) % SPEEDS.length] ?? 1;
+  /* 走原倍速選單點選，讓 React 狀態同步，不直接改 playbackRate */
+  if (clickByLabel(["倍速"])) {
+    window.setTimeout(() => {
+      const items = document.querySelectorAll<HTMLButtonElement>('.player-speed-menu [role="menuitemradio"]');
+      items[SPEEDS.indexOf(next)]?.click();
+    }, 60);
+  } else v.playbackRate = next;
+  osd(`倍速 ${next}x`);
+}
+
+function fmtT(s: number) {
+  const m = Math.floor(s / 60);
+  return `${m}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+}
+
+/* 回傳 true 表示已處理 */
+function playbackKey(e: KeyboardEvent): boolean {
+  const v = playingVideo();
+  if (!v || panelOpen()) return false;
+  const active = document.activeElement as HTMLElement | null;
+  const onControl = !!active?.closest(".desktop-controls,.hg-mobile-control-row");
+  const controlsHidden = !!document.querySelector(".desktop-controls.is-hidden,.player-root.is-idle");
+  const key = e.key;
+
+  if (key === "ChannelUp" || key === "PageUp") { if (clickByLabel(["上一集"])) { osd("上一集"); return true; } return false; }
+  if (key === "ChannelDown" || key === "PageDown") { if (clickByLabel(["下一个", "下一集"])) { osd("下一集"); return true; } return false; }
+  if (key === "AudioVolumeUp") { setVolume(v, 0.1); return true; }
+  if (key === "AudioVolumeDown") { setVolume(v, -0.1); return true; }
+  if (key === "AudioVolumeMute") { clickByLabel(["靜音", "開啟聲音"]) || (v.muted = !v.muted); osd(v.muted ? "靜音" : "開啟聲音"); return true; }
+  if (key === "MediaPlay") { void v.play(); osd("播放"); return true; }
+  if (key === "MediaPause") { v.pause(); osd("暫停"); return true; }
+  if (key === "MediaStop") { v.pause(); osd("暫停"); return true; }
+
+  const k = key.toLowerCase();
+  if (!onControl && k === "c") { cycleSubtitle(v); return true; }
+  if (!onControl && k === "s") { cycleSpeed(v); return true; }
+  if (!onControl && k === "e") { return clickByLabel(["選集"]); }
+  if (!onControl && k === "m") { clickByLabel(["靜音", "開啟聲音"]) || (v.muted = !v.muted); return true; }
+
+  /* 焦點在控件上且控件可見時，方向鍵留給控件導航；其餘情況播放層接管 */
+  if (onControl && !controlsHidden) return false;
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    v.currentTime = Math.max(0, Math.min(v.duration || Infinity, v.currentTime + (key === "ArrowRight" ? 10 : -10)));
+    osd(`${key === "ArrowRight" ? "快轉" : "快退"} ${fmtT(v.currentTime)} / ${fmtT(v.duration || 0)}`);
+    return true;
+  }
+  if (key === "ArrowUp" || key === "ArrowDown") { setVolume(v, key === "ArrowUp" ? 0.1 : -0.1); return true; }
+  if ((key === "Enter" || key === " ") && (!active || active === document.body || active.tagName === "VIDEO")) {
+    if (v.paused) { void v.play(); osd("播放"); } else { v.pause(); osd("暫停"); }
+    return true;
+  }
+  return false;
+}
+
 const DIRS: Record<string, "left" | "right" | "up" | "down"> = {
   ArrowLeft: "left",
   ArrowRight: "right",
@@ -204,6 +332,12 @@ window.addEventListener("keydown", (e) => {
   const target = e.target as HTMLElement;
   const field = target.closest?.("input,textarea,select,[contenteditable=true]") as HTMLElement | null;
   const dir = DIRS[e.key];
+
+  if (!field && playbackKey(e)) {
+    document.documentElement.classList.add("tv-mode");
+    e.preventDefault();
+    return;
+  }
 
   /* 媒體鍵：播放器快退/快轉/播放暫停 */
   if (e.key === "MediaPlayPause" || e.key === "MediaRewind" || e.key === "MediaFastForward") {

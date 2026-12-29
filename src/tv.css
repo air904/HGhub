@@ -71,3 +71,21 @@ html.tv-mode ::-webkit-scrollbar {
     background: rgba(20, 21, 25, 0.85);
   }
 }
+
+/* 播放層操作提示（快轉/音量/倍速/字幕），沙發距離可讀 */
+#tv-osd {
+  position: fixed;
+  left: 50%;
+  bottom: 12%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  font-size: 30px;
+  padding: 14px 34px;
+  border-radius: 14px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+  z-index: 9998;
+}
+#tv-osd.show { opacity: 1; }
