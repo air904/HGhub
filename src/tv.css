@@ -1,4 +1,4 @@
-/* Android TV / 車機模式：遙控器焦點外觀與放大排版。
+/* Android TV 模式：遙控器焦點外觀與放大排版。
    只在 html.tv-mode（第一次按方向鍵後）生效，不影響觸控版面。 */
 
 html.tv-mode {
@@ -6,31 +6,40 @@ html.tv-mode {
 }
 
 html.tv-mode body {
-  /* TV 安全邊距，避免貼邊內容被車機/電視裁切 */
+  /* TV 安全邊距，避免貼邊內容被電視裁切 */
   padding: 12px 20px;
   box-sizing: border-box;
 }
 
+/* 沙發距離看得清的焦點框：粗框＋放大＋底色 */
 html.tv-mode :focus {
-  outline: 3px solid var(--p-primary, #60cdff) !important;
+  outline: 4px solid var(--p-primary, #60cdff) !important;
   outline-offset: 2px;
   border-radius: 8px;
-  box-shadow: 0 0 0 5px var(--p-glow, rgba(96, 205, 255, 0.28));
+  box-shadow: 0 0 0 7px var(--p-glow, rgba(96, 205, 255, 0.35));
+  transform: scale(1.04);
   position: relative;
   z-index: 5;
+  scroll-margin: 90px 60px;
 }
 
 html.tv-mode button,
+html.tv-mode summary,
 html.tv-mode [role="button"],
-html.tv-mode [role="tab"] {
-  min-height: 44px;
+html.tv-mode [role="tab"],
+html.tv-mode label[data-tv-label] {
+  min-height: 48px;
 }
 
 html.tv-mode input,
 html.tv-mode select,
 html.tv-mode textarea {
   font-size: 1rem;
-  min-height: 44px;
+  min-height: 48px;
+}
+
+html.tv-mode input[type="range"] {
+  min-height: 32px;
 }
 
 /* 隱藏捲軸，TV 上靠焦點移動捲動 */
