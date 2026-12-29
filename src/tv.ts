@@ -1,5 +1,46 @@
 import "./tv.css";
 
+/* KM1 舊 WebView（Chromium 74-83）缺的 runtime API 小 polyfill。
+   原專案 legacyRuntime 已補 globalThis/randomUUID/fromEntries/allSettled/
+   flat/flatMap/queueMicrotask/inert/ResizeObserver；這裡只補它沒補、
+   且相依套件可能用到的三個，不引入 core-js。 */
+const _g = window as unknown as Record<string, unknown>;
+if (typeof _g.structuredClone !== "function") {
+  _g.structuredClone = (v: unknown) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+}
+if (!Object.prototype.hasOwnProperty.call(Object, "hasOwn")) {
+  Object.defineProperty(Object, "hasOwn", {
+    configurable: true, writable: true,
+    value: (o: object, k: PropertyKey) => Object.prototype.hasOwnProperty.call(o, k),
+  });
+}
+const _sp = String.prototype as unknown as Record<string, unknown>;
+if (typeof _sp.replaceAll !== "function") {
+  _sp.replaceAll = function (this: string, search: string, replacement: string) {
+    return this.split(search).join(replacement);
+  };
+}
+const _ap = Array.prototype as unknown as Record<string, unknown>;
+if (typeof _ap.at !== "function") {
+  _ap.at = function (this: unknown[], i: number) {
+    const n = Math.trunc(i) || 0;
+    return this[n < 0 ? this.length + n : n];
+  };
+}
+
+/* 白屏診斷：8 秒後 root 仍空，顯示 UA 與錯誤，讓 Alan 截圖就能判斷
+   是 WebView 太舊還是其他問題。不影響正常啟動。 */
+window.setTimeout(() => {
+  const root = document.getElementById("root");
+  if (root && root.childElementCount === 0 && !document.getElementById("tv-boot-diag")) {
+    const d = document.createElement("div");
+    d.id = "tv-boot-diag";
+    d.style.cssText = "position:fixed;inset:0;background:#1a1a1a;color:#fff;padding:48px;font-size:22px;line-height:1.6;z-index:9999";
+    d.textContent = "HGhub TV 未能啟動（畫面空白）。請截圖回報。WebView: " + navigator.userAgent;
+    document.body.appendChild(d);
+  }
+}, 8000);
+
 /* Android TV 遙控器導航（乾淨版，不含任何內容源）。
    目標：所有選單只用方向鍵＋確認＋返回就能完全操作。
    原 App 絕大多數可操作元素本來就是 button/input/select，
