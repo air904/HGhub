@@ -1,0 +1,40 @@
+/* Android TV / 車機模式：遙控器焦點外觀與放大排版。
+   只在 html.tv-mode（第一次按方向鍵後）生效，不影響觸控版面。 */
+
+html.tv-mode {
+  font-size: 20px;
+}
+
+html.tv-mode body {
+  /* TV 安全邊距，避免貼邊內容被車機/電視裁切 */
+  padding: 12px 20px;
+  box-sizing: border-box;
+}
+
+html.tv-mode :focus {
+  outline: 3px solid var(--p-primary, #60cdff) !important;
+  outline-offset: 2px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 5px var(--p-glow, rgba(96, 205, 255, 0.28));
+  position: relative;
+  z-index: 5;
+}
+
+html.tv-mode button,
+html.tv-mode [role="button"],
+html.tv-mode [role="tab"] {
+  min-height: 44px;
+}
+
+html.tv-mode input,
+html.tv-mode select,
+html.tv-mode textarea {
+  font-size: 1rem;
+  min-height: 44px;
+}
+
+/* 隱藏捲軸，TV 上靠焦點移動捲動 */
+html.tv-mode ::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
