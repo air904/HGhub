@@ -1,0 +1,54 @@
+# HGhub 手機版（觸控優先，乾淨版不預置內容源）
+# Alan 手動新增此檔到 air904/HGhub 的 android-phone 分支 .github/workflows/
+# （Muse GitHub App 無 workflows 權限，無法代推）
+name: Android Phone (clean)
+on:
+  push:
+    branches: [android-phone]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: 準備 Android SDK / NDK
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: android-phone
+      - run: pnpm install --frozen-lockfile
+      - name: 生成 Android 工程
+        run: pnpm tauri android init --ci
+      - name: Patch 手機版 manifest
+        run: node scripts/patch-android-phone.mjs
+      - name: 編譯 APK（debug 簽章，arm64）
+        run: pnpm tauri android build --apk --debug --target aarch64
+      - name: 收集 APK
+        run: |
+          mkdir -p artifacts
+          find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -exec cp {} artifacts/ \;
+          ls -lh artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hghub-phone-apk
+          path: artifacts/*.apk
