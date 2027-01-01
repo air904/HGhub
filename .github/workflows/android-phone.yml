@@ -20,6 +20,10 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
       - name: 準備 Android SDK / NDK
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
