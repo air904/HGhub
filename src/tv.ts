@@ -1,4 +1,5 @@
 import "./tv.css";
+import { invoke } from "@tauri-apps/api/core";
 
 /* KM1 舊 WebView（Chromium 74-83）缺的 runtime API 小 polyfill。
    原專案 legacyRuntime 已補 globalThis/randomUUID/fromEntries/allSettled/
@@ -733,11 +734,455 @@ new MutationObserver(() => {
     enhance(document);
     syncModal();
     ensureFeedPager();
+    enhancePages();
   });
 }).observe(document.documentElement, { childList: true, subtree: true });
 
 enhance(document);
 ensureFeedPager();
+enhancePages();
+
+/* ================================================================
+   Alan 2027-01-01 五項改版（DOM 增強，不改 App 本體、不預置內容源）
+   1. 首頁亂數推播 2. 搜索群組 3. 分類排序按鈕
+   4. 分類長名稱跑馬燈 5. 我的群組開關
+   排序一律用 CSS order，不搬 React 子節點，避免卸載時出錯。
+   ================================================================ */
+
+interface TvPlugin { id: string; name: string; enabled: boolean; kind: string }
+interface TvGroup { id: string; name: string; pluginIds: string[] }
+const TV_GROUPS_KEY = "hghub-tv.sourceGroups.v1";
+
+function tvPlugins(): TvPlugin[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem("hpp.plugins") || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((p) => p && p.meta && p.meta.id).map((p) => ({
+      id: String(p.meta.id), name: String(p.meta.name || p.meta.id),
+      enabled: p.enabled !== false, kind: String(p.meta.kind || "source"),
+    }));
+  } catch { return []; }
+}
+function tvGroups(): TvGroup[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TV_GROUPS_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    /* 群組互斥（Alan 定版）：同一數據源只能屬一個群組，舊資料重複時保留第一組 */
+    const seen = new Set<string>();
+    return raw.filter((g) => g && g.id && g.name && Array.isArray(g.pluginIds))
+      .map((g) => ({
+        id: String(g.id), name: String(g.name),
+        pluginIds: (g.pluginIds as string[]).filter((id) => {
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        }),
+      }));
+  } catch { return []; }
+}
+function tvSaveGroups(groups: TvGroup[]) {
+  try { localStorage.setItem(TV_GROUPS_KEY, JSON.stringify(groups)); } catch { /* 存不了就只影響本次 */ }
+}
+function tvShuffle<T>(arr: T[]): T[] {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = a[i]; a[i] = a[j]; a[j] = t;
+  }
+  return a;
+}
+function tvCards(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.children).filter((el): el is HTMLElement =>
+    el instanceof HTMLElement && (el.classList.contains("hpp-media-card") || el.classList.contains("legacy-row-card")));
+}
+/* 上架時間判斷：盡量解析卡片文字裡的完整日期，退而求其次年月、年份；解析不到回 0（排序時放最後） */
+function tvCardDate(card: HTMLElement): number {
+  const text = card.textContent || "";
+  let m = text.match(/(20\d{2}|19\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
+  if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  m = text.match(/(20\d{2}|19\d{2})[-/.年](\d{1,2})/);
+  if (m) return Date.UTC(+m[1], +m[2] - 1, 1);
+  m = text.match(/(19|20)\d{2}/);
+  return m ? Date.UTC(parseInt(m[0], 10), 0, 1) : 0;
+}
+type TvSortMode = "new" | "old" | "random" | "restore";
+const TV_SORT_KEY = "hghub-tv.categorySort.v1";
+function tvSortPrefs(): Record<string, TvSortMode> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TV_SORT_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch { return {}; }
+}
+function tvSaveSortPref(key: string, mode: TvSortMode) {
+  try {
+    const prefs = tvSortPrefs();
+    if (mode === "restore") delete prefs[key];
+    else prefs[key] = mode;
+    localStorage.setItem(TV_SORT_KEY, JSON.stringify(prefs));
+  } catch { /* 存不了就只影響本次 */ }
+}
+function tvSortKey(container: HTMLElement): string {
+  const block = container.closest(".hpp-category-preview");
+  const heading = block?.querySelector(".legacy-category-heading")?.textContent?.trim();
+  if (heading) return "block:" + heading;
+  const page = container.closest(".hpp-category-page");
+  const grids = page ? Array.from(page.querySelectorAll(".hpp-cards")) : [];
+  const title = page?.querySelector("h1,h2")?.textContent?.trim() || "category";
+  return `grid:${title}:${grids.indexOf(container)}`;
+}
+function tvSortCards(container: HTMLElement, mode: TvSortMode) {
+  const cards = tvCards(container);
+  container.dataset.tvSortApplied = mode + ":" + cards.length;
+  if (mode === "restore") { cards.forEach((c) => { c.style.order = ""; }); return; }
+  const indexed = cards.map((c, i) => ({ c, i, d: tvCardDate(c) }));
+  if (mode === "random") {
+    tvShuffle(indexed).forEach((x, pos) => { x.c.style.order = String(pos); });
+  } else {
+    indexed.sort((a, b) => {
+      if (!a.d && !b.d) return a.i - b.i;
+      if (!a.d) return 1;
+      if (!b.d) return -1;
+      return (mode === "new" ? b.d - a.d : a.d - b.d) || a.i - b.i;
+    }).forEach((x, pos) => { x.c.style.order = String(pos); });
+  }
+}
+function tvBtn(label: string, fn: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "tv-enhance-btn";
+  b.textContent = label;
+  b.addEventListener("click", fn);
+  return b;
+}
+
+/* ---- 1. 首頁亂數推播 ---- */
+function tvHomeShuffle() {
+  document.querySelectorAll<HTMLElement>(".hpp-home-source .hpp-section").forEach((section) => {
+    const cardsBox = section.querySelector<HTMLElement>(".hpp-cards");
+    if (!cardsBox) return;
+    const count = tvCards(cardsBox).length;
+    if (count > 1 && section.dataset.tvShuffledFor !== String(count)) {
+      section.dataset.tvShuffledFor = String(count);
+      tvSortCards(cardsBox, "random");
+    }
+    const title = section.querySelector<HTMLElement>(".hpp-section-title");
+    if (title && !title.querySelector(".tv-shuffle-btn")) {
+      const b = tvBtn("🎲 亂數推播", () => { tvSortCards(cardsBox, "random"); osd("已亂數重排"); });
+      b.classList.add("tv-shuffle-btn");
+      title.appendChild(b);
+    }
+  });
+  /* 沉浸式首頁佇列本體已逐批 shuffle，DOM 摸不到佇列；
+     在 Feed pager 加亂數跳支，走原上下切換邏輯隨機前進 3–10 支。 */
+  const pager = document.getElementById("tv-feed-pager");
+  if (pager && !pager.querySelector(".tv-feed-random")) {
+    const b = tvBtn("🎲", () => tvFeedRandomJump());
+    b.classList.add("tv-feed-random");
+    b.setAttribute("aria-label", "亂數跳一支");
+    pager.appendChild(b);
+  }
+}
+let tvJumping = false;
+function tvFeedRandomJump() {
+  if (tvJumping) return;
+  const root = feedRoot();
+  if (!root) return;
+  tvJumping = true;
+  const steps = 3 + Math.floor(Math.random() * 8);
+  let done = 0;
+  osd("亂數推播中…");
+  const timer = window.setInterval(() => {
+    const r = feedRoot();
+    if (!r || done >= steps) {
+      window.clearInterval(timer);
+      tvJumping = false;
+      if (r) osd("🎲 " + (feedTitle(r) || "亂數推播"));
+      return;
+    }
+    done++;
+    r.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  }, 720);
+}
+
+/* ---- 3+4. 分類排序按鈕與長名稱跑馬燈 ---- */
+function tvSortBar(container: HTMLElement): HTMLElement {
+  const bar = document.createElement("div");
+  bar.className = "tv-sort-bar";
+  bar.setAttribute("aria-label", "排序");
+  const key = tvSortKey(container);
+  const defs: Array<[TvSortMode, string, string]> = [
+    ["new", "最新", "依上架時間：最新在前（已記住）"],
+    ["old", "最舊", "依上架時間：最舊在前（已記住）"],
+    ["random", "🎲 亂數", "已亂數排序（已記住）"],
+    ["restore", "還原", "已還原原始排序"],
+  ];
+  const paint = () => {
+    const cur = tvSortPrefs()[key];
+    bar.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+      const on = b.dataset.tvSortMode === cur;
+      b.classList.toggle("tv-sort-on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+  };
+  defs.forEach(([mode, label, msg]) => {
+    const b = tvBtn(label, () => {
+      tvSortCards(container, mode);
+      tvSaveSortPref(key, mode);
+      paint();
+      osd(msg);
+    });
+    b.dataset.tvSortMode = mode;
+    bar.appendChild(b);
+  });
+  paint();
+  return bar;
+}
+/* 進頁自動套用記住的排序；卡片數變了（非同步載入）就重套一次 */
+function tvApplySavedSort(container: HTMLElement) {
+  const mode = tvSortPrefs()[tvSortKey(container)];
+  if (!mode) return;
+  if (container.dataset.tvSortApplied === mode + ":" + tvCards(container).length) return;
+  tvSortCards(container, mode);
+}
+function tvCategoryEnhance() {
+  const page = document.querySelector<HTMLElement>(".hpp-category-page");
+  if (!page) return;
+  page.querySelectorAll<HTMLElement>(".hpp-category-preview").forEach((block) => {
+    const strip = block.querySelector<HTMLElement>(".hpp-preview-strip");
+    if (!strip) return;
+    if (!block.querySelector(":scope > .tv-sort-bar")) {
+      const heading = block.querySelector<HTMLElement>(".legacy-category-heading");
+      if (heading && heading.parentElement === block) heading.after(tvSortBar(strip));
+      else block.prepend(tvSortBar(strip));
+    }
+    tvApplySavedSort(strip);
+  });
+  page.querySelectorAll<HTMLElement>(".hpp-cards").forEach((grid) => {
+    if (tvCards(grid).length < 2) return;
+    if (!grid.previousElementSibling?.classList.contains("tv-sort-bar")) {
+      grid.before(tvSortBar(grid));
+    }
+    tvApplySavedSort(grid);
+  });
+  /* 跑馬燈全跑（Alan 定版）：所有分類卡片名稱都跑，overflow hidden 限制在方格內；
+     溢出跑完整距離，沒溢出小幅來回 */
+  page.querySelectorAll<HTMLElement>(".hpp-media-card strong, .legacy-row-card .clamp-1").forEach((el) => {
+    if (el.dataset.tvMarquee) return;
+    const text = el.textContent || "";
+    if (!text.trim()) return;
+    el.dataset.tvMarquee = "1";
+    el.classList.add("tv-marquee");
+    const inner = document.createElement("span");
+    inner.className = "tv-marquee-inner";
+    inner.textContent = text;
+    el.textContent = "";
+    el.appendChild(inner);
+    const dist = inner.scrollWidth - el.clientWidth;
+    if (dist > 4) {
+      inner.style.setProperty("--tv-marquee-dist", `-${dist + 12}px`);
+      inner.style.animationDuration = `${Math.max(4, dist / 28)}s`;
+    } else {
+      inner.style.setProperty("--tv-marquee-dist", "8px");
+      inner.style.animationDuration = "6s";
+    }
+  });
+}
+
+/* ---- 2+5. 插件數據源群組 ---- */
+function tvGroupPanel(kind: "search" | "profile"): HTMLElement {
+  const panel = document.createElement("section");
+  panel.className = "tv-group-panel";
+  panel.dataset.tvGroupPanel = kind;
+  renderGroupPanel(panel, kind);
+  return panel;
+}
+function renderGroupPanel(panel: HTMLElement, kind: "search" | "profile") {
+  const plugins = tvPlugins().filter((p) => p.kind !== "resolver");
+  const groups = tvGroups();
+  panel.textContent = "";
+  const head = document.createElement("div");
+  head.className = "tv-group-head";
+  const h = document.createElement("h2");
+  h.textContent = kind === "search" ? "搜索群組" : "數據源群組";
+  head.appendChild(h);
+  head.appendChild(tvBtn("＋ 新建群組", () => renderGroupEditor(panel, kind, null)));
+  panel.appendChild(head);
+  if (!plugins.length) {
+    const p = document.createElement("p");
+    p.className = "tv-group-empty";
+    p.textContent = "尚未安裝數據源插件，先到插件中心匯入。";
+    panel.appendChild(p);
+    return;
+  }
+  if (!groups.length) {
+    const p = document.createElement("p");
+    p.className = "tv-group-empty";
+    p.textContent = "還沒有群組。新建一個，把常用數據源圈在一起一起開關。";
+    panel.appendChild(p);
+  }
+  groups.forEach((g) => {
+    const members = plugins.filter((p) => g.pluginIds.includes(p.id));
+    const row = document.createElement("div");
+    row.className = "tv-group-row";
+    const info = document.createElement("div");
+    info.className = "tv-group-info";
+    const name = document.createElement("strong");
+    name.textContent = g.name;
+    const sub = document.createElement("small");
+    sub.textContent = members.length
+      ? members.map((m) => m.name).join("、")
+      : "成員插件已移除";
+    info.appendChild(name);
+    info.appendChild(sub);
+    row.appendChild(info);
+    if (kind === "search") {
+      row.appendChild(tvBtn("套用到搜索", () => tvApplySearchGroup(g)));
+      row.appendChild(tvBtn("取消套用", () => tvClearSearchScope()));
+    } else {
+      const anyOff = members.some((m) => !m.enabled);
+      row.appendChild(tvBtn(anyOff ? "整組開啟" : "整組關閉", () => { void tvToggleGroupEnabled(g, anyOff); }));
+    }
+    row.appendChild(tvBtn("編輯", () => renderGroupEditor(panel, kind, g)));
+    row.appendChild(tvBtn("刪除", () => {
+      tvSaveGroups(tvGroups().filter((x) => x.id !== g.id));
+      osd(`已刪除群組「${g.name}」`);
+      refreshGroupPanels();
+    }));
+    panel.appendChild(row);
+  });
+}
+function renderGroupEditor(panel: HTMLElement, kind: "search" | "profile", existing: TvGroup | null) {
+  const plugins = tvPlugins().filter((p) => p.kind !== "resolver");
+  panel.textContent = "";
+  const h = document.createElement("h2");
+  h.textContent = existing ? `編輯群組「${existing.name}」` : "新建群組";
+  panel.appendChild(h);
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.className = "tv-group-name";
+  nameInput.placeholder = "群組名稱";
+  nameInput.setAttribute("aria-label", "群組名稱");
+  nameInput.value = existing ? existing.name : "";
+  panel.appendChild(nameInput);
+  const list = document.createElement("div");
+  list.className = "tv-group-members";
+  const checks = new Map<string, HTMLInputElement>();
+  const ownerOf = new Map<string, TvGroup>();
+  tvGroups().forEach((g) => g.pluginIds.forEach((id) => ownerOf.set(id, g)));
+  plugins.forEach((p) => {
+    const label = document.createElement("label");
+    label.className = "tv-group-member";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!existing && existing.pluginIds.includes(p.id);
+    checks.set(p.id, cb);
+    const span = document.createElement("span");
+    const owner = ownerOf.get(p.id);
+    const other = owner && (!existing || owner.id !== existing.id) ? owner : null;
+    span.textContent = p.name + (p.enabled ? "" : "（已關閉）")
+      + (other ? `（屬「${other.name}」，勾選將移入本組）` : "");
+    if (other) label.classList.add("tv-group-member-other");
+    label.appendChild(cb);
+    label.appendChild(span);
+    list.appendChild(label);
+  });
+  panel.appendChild(list);
+  const actions = document.createElement("div");
+  actions.className = "tv-group-actions";
+  actions.appendChild(tvBtn("保存群組", () => {
+    const name = nameInput.value.trim();
+    const ids = plugins.filter((p) => checks.get(p.id)?.checked).map((p) => p.id);
+    if (!name) { osd("先填群組名稱"); nameInput.focus(); return; }
+    if (!ids.length) { osd("至少勾一個數據源"); return; }
+    /* 互斥：勾選的成員自動從其他群組移除 */
+    const groups = tvGroups().map((g) => ({
+      ...g,
+      pluginIds: g.pluginIds.filter((id) => !ids.includes(id)),
+    }));
+    if (existing) {
+      const i = groups.findIndex((g) => g.id === existing.id);
+      if (i >= 0) groups[i] = { id: existing.id, name, pluginIds: ids };
+      else groups.push({ id: existing.id, name, pluginIds: ids });
+    } else {
+      groups.push({ id: "g" + Date.now().toString(36), name, pluginIds: ids });
+    }
+    tvSaveGroups(groups);
+    osd(`群組「${name}」已保存（${ids.length} 個數據源）`);
+    refreshGroupPanels();
+  }));
+  actions.appendChild(tvBtn("取消", () => renderGroupPanel(panel, kind)));
+  panel.appendChild(actions);
+  nameInput.focus();
+}
+function refreshGroupPanels() {
+  document.querySelectorAll<HTMLElement>("[data-tv-group-panel]").forEach((panel) => {
+    renderGroupPanel(panel, panel.dataset.tvGroupPanel === "search" ? "search" : "profile");
+  });
+}
+/* 搜索套用：點原生「多個來源」＋逐一勾選，React 狀態照常更新 */
+function tvApplySearchGroup(g: TvGroup) {
+  const names = new Set(tvPlugins().filter((p) => g.pluginIds.includes(p.id)).map((p) => p.name));
+  if (!names.size) { osd("群組成員已移除，無法套用"); return; }
+  const scope = document.querySelector<HTMLElement>(".legacy-search-page .hpp-scope");
+  if (!scope) { osd("找不到搜索範圍設定，先打開右上角篩選"); return; }
+  const multiBtn = Array.from(scope.querySelectorAll<HTMLButtonElement>(".refined-scope-segments button"))
+    .find((b) => (b.textContent || "").includes("多个") || (b.textContent || "").includes("多個"));
+  if (multiBtn && multiBtn.getAttribute("aria-pressed") !== "true") multiBtn.click();
+  window.setTimeout(() => {
+    let applied = 0;
+    scope.querySelectorAll<HTMLLabelElement>(".hpp-scope-option").forEach((label) => {
+      const input = label.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      if (!input) return;
+      const want = names.has((label.textContent || "").trim());
+      if (input.checked !== want) input.click();
+      if (want) applied++;
+    });
+    osd(applied ? `搜索範圍已套用群組「${g.name}」（${applied} 個來源）` : "套用失敗，來源清單未出現");
+  }, 120);
+}
+function tvClearSearchScope() {
+  const scope = document.querySelector<HTMLElement>(".legacy-search-page .hpp-scope");
+  const allBtn = scope && Array.from(scope.querySelectorAll<HTMLButtonElement>(".refined-scope-segments button"))
+    .find((b) => (b.textContent || "").includes("综合") || (b.textContent || "").includes("綜合"));
+  if (allBtn) { allBtn.click(); osd("搜索範圍已回到綜合（全部來源）"); }
+  else osd("找不到搜索範圍設定");
+}
+/* 我的整組開關：走本體同一個 enable IPC，完事派 hpp.changed 讓本體重載 */
+async function tvToggleGroupEnabled(g: TvGroup, enable: boolean) {
+  const members = tvPlugins().filter((p) => g.pluginIds.includes(p.id) && p.enabled !== enable);
+  if (!members.length) { osd(`群組「${g.name}」已全部${enable ? "開啟" : "關閉"}`); return; }
+  osd(`${enable ? "開啟" : "關閉"}群組「${g.name}」中…（${members.length} 個）`);
+  let ok = 0;
+  for (const m of members) {
+    try {
+      await invoke("hpp_manage", { action: "enable", params: { id: m.id, enabled: enable } });
+      ok++;
+    } catch { /* 單一插件失敗不擋整組，最後彙報 */ }
+  }
+  window.dispatchEvent(new Event("hpp.changed"));
+  osd(`群組「${g.name}」${enable ? "開啟" : "關閉"}完成 ${ok}/${members.length}`);
+  window.setTimeout(refreshGroupPanels, 600);
+}
+function tvGroupPanels() {
+  const searchScroll = document.querySelector<HTMLElement>(".legacy-search-page .refined-search-scroll");
+  if (searchScroll && !searchScroll.querySelector(':scope > [data-tv-group-panel="search"]')) {
+    searchScroll.prepend(tvGroupPanel("search"));
+  }
+  const library = document.querySelector<HTMLElement>(".hpp-library-page .hpp-content");
+  if (library && !library.querySelector(':scope > [data-tv-group-panel="profile"]')) {
+    library.prepend(tvGroupPanel("profile"));
+  }
+  const pluginsPage = document.querySelector<HTMLElement>(".hpp-plugins-page .hpp-content");
+  if (pluginsPage && !pluginsPage.querySelector(':scope > [data-tv-group-panel="profile"]')) {
+    pluginsPage.prepend(tvGroupPanel("profile"));
+  }
+}
+
+function enhancePages() {
+  try { tvHomeShuffle(); } catch { /* 增強失敗不擋原 App */ }
+  try { tvCategoryEnhance(); } catch { /* 同上 */ }
+  try { tvGroupPanels(); } catch { /* 同上 */ }
+}
 
 /* 觸控或滑鼠操作時退出 TV 外觀放大（焦點框保留給鍵盤） */
 window.addEventListener(

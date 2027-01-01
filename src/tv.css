@@ -313,3 +313,62 @@ html.tv-mode #tv-feed-pager button {
 }
 html.tv-mode #tv-feed-pager.tv-feed-clean { opacity: 0; }
 html.tv-mode #tv-feed-pager.tv-feed-clean:focus-within { opacity: 1; }
+
+/* ---- Alan 2027-01-01 五項改版 ---- */
+.tv-enhance-btn {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  background: rgba(128, 128, 128, 0.14);
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+html.tv-mode .tv-enhance-btn { min-height: var(--tv-target); font-size: 17px; }
+.tv-shuffle-btn { margin-left: auto; }
+.tv-sort-bar { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
+.tv-sort-on { border-color: #ffd60a !important; box-shadow: inset 0 0 0 1px #ffd60a; font-weight: 700; }
+.tv-group-member-other { opacity: 0.75; border-style: dashed; }
+.tv-marquee { overflow: hidden !important; white-space: nowrap !important; text-overflow: clip !important; max-width: 100%; }
+.tv-marquee-inner {
+  display: inline-block;
+  white-space: nowrap;
+  animation-name: tv-marquee-slide;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+@keyframes tv-marquee-slide {
+  0%, 18% { transform: translateX(0); }
+  82%, 100% { transform: translateX(var(--tv-marquee-dist, -60px)); }
+}
+.tv-group-panel {
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  border-radius: 14px;
+  padding: 16px;
+  margin: 0 0 18px;
+}
+.tv-group-panel h2 { font-size: 18px; margin: 0; }
+.tv-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.tv-group-empty { opacity: 0.65; font-size: 14px; margin: 8px 0; }
+.tv-group-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 0; border-top: 1px solid rgba(128, 128, 128, 0.22);
+}
+.tv-group-info { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tv-group-info small { opacity: 0.65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-group-name {
+  width: 100%; min-height: 48px; padding: 10px 14px; margin: 12px 0;
+  border-radius: 10px; border: 1px solid rgba(128, 128, 128, 0.45);
+  background: transparent; color: inherit; font-size: 17px;
+}
+.tv-group-members { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.tv-group-member {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 48px; padding: 8px 14px; border-radius: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.35); cursor: pointer; font-size: 16px;
+}
+.tv-group-member input { width: 22px; height: 22px; }
+.tv-group-actions { display: flex; gap: 10px; flex-wrap: wrap; }
