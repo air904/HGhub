@@ -1,51 +1,220 @@
-/* Android TV 模式：遙控器焦點外觀與放大排版。
-   只在 html.tv-mode（第一次按方向鍵後）生效，不影響觸控版面。 */
+/* Android TV 模式：遙控器焦點外觀、放大排版與無障礙深化。
+   只在 html.tv-mode（第一次按方向鍵後）生效，不影響觸控版面。
+   字體三級：tv-mode 預設 20px、.tv-font-large 23px、.tv-font-xlarge 26px，
+   由 tv.ts 以 F 鍵（或遙控器黃色鍵）循環並存 localStorage。
+   相容原則：KM1 舊 WebView 可能停在 Chromium 74–83，
+   只用該範圍已支援的語法（CSS 變數、vw/vh、::cue 皆可），
+   clamp()/max() 等新函數一律用「px fallback 在前、vw 在後」雙寫。 */
 
 html.tv-mode {
   font-size: 20px;
+  /* overscan 安全邊距：多數電視裁切 2.5–5%，取水平 4vw／垂直 3.5vh，
+     1920×1080 時約 77px／38px；720p 時約 51px／25px。 */
+  --tv-safe-x: 48px;
+  --tv-safe-x: 4vw;
+  --tv-safe-y: 28px;
+  --tv-safe-y: 3.5vh;
+  /* 遙控器目標最小高度，隨字體級別放大 */
+  --tv-target: 48px;
+  /* 高對比焦點色：黃框＋黑內環＋黃光暈，深色與淺色底都看得見，
+     不只靠品牌藍（淺色主題 #0067c0 在深色卡片上對比不足）。 */
+  --tv-focus: #ffd60a;
+  --tv-focus-ring: #000;
+  --tv-focus-glow: rgba(255, 214, 10, 0.45);
+}
+
+html.tv-mode.tv-font-large {
+  font-size: 23px;
+  --tv-target: 54px;
+}
+
+html.tv-mode.tv-font-xlarge {
+  font-size: 26px;
+  --tv-target: 60px;
 }
 
 html.tv-mode body {
-  /* TV 安全邊距，避免貼邊內容被電視裁切 */
-  padding: 12px 20px;
+  /* TV 安全邊距，避免貼邊內容被電視裁切。
+     html/body/#root 皆 height:100%，必須 border-box，
+     否則 padding 會把畫面推出 viewport 被 overflow:hidden 裁掉。 */
+  padding: 28px 48px;
+  padding: var(--tv-safe-y) var(--tv-safe-x);
   box-sizing: border-box;
+  line-height: 1.5;
 }
 
-/* 沙發距離看得清的焦點框：粗框＋放大＋底色 */
+/* fixed/absolute 貼邊控件不受 body padding 影響，逐一補安全邊距。
+   影片本體維持全幅（full-bleed），只內縮控件。 */
+html.tv-mode .desktop-controls {
+  padding-left: 48px;
+  padding-left: var(--tv-safe-x);
+  padding-right: 48px;
+  padding-right: var(--tv-safe-x);
+  padding-bottom: 28px;
+  padding-bottom: var(--tv-safe-y);
+}
+html.tv-mode .hg-fullscreen-controls {
+  left: 48px;
+  left: var(--tv-safe-x);
+  right: 48px;
+  right: var(--tv-safe-x);
+  bottom: 28px;
+  bottom: var(--tv-safe-y);
+}
+html.tv-mode .hg-tabbar {
+  padding-left: 48px;
+  padding-left: var(--tv-safe-x);
+  padding-right: 48px;
+  padding-right: var(--tv-safe-x);
+  padding-bottom: 14px;
+  padding-bottom: 2vh;
+}
+html.tv-mode .desktop-home-tabs {
+  top: 28px;
+  top: var(--tv-safe-y);
+}
+html.tv-mode .hpp-header {
+  padding-top: 14px;
+  padding-top: 2vh;
+  padding-left: 48px;
+  padding-left: var(--tv-safe-x);
+  padding-right: 48px;
+  padding-right: var(--tv-safe-x);
+}
+
+/* 沙發距離看得清的焦點框：黃粗框＋黑內環＋光暈＋微放大。
+   outline 用 !important 蓋過原 App .hg-tabbar button:focus{outline:none} 等規則。 */
 html.tv-mode :focus {
-  outline: 4px solid var(--p-primary, #60cdff) !important;
+  outline: 4px solid var(--tv-focus) !important;
   outline-offset: 2px;
   border-radius: 8px;
-  box-shadow: 0 0 0 7px var(--p-glow, rgba(96, 205, 255, 0.35));
+  box-shadow:
+    0 0 0 2px var(--tv-focus-ring),
+    0 0 0 10px var(--tv-focus-glow);
   transform: scale(1.04);
   position: relative;
   z-index: 5;
-  scroll-margin: 90px 60px;
+  /* 焦點捲動時預留安全邊距，框不貼邊、不被 overscan 裁掉 */
+  scroll-margin: 90px 96px;
+  scroll-margin: 10vh 6vw;
 }
 
+/* 選中/勾選狀態不只靠顏色：加粗底線與內側標記條，色弱也分得出來 */
+html.tv-mode [aria-selected="true"],
+html.tv-mode [aria-checked="true"] {
+  box-shadow: inset 0 -4px 0 var(--tv-focus);
+  font-weight: 700;
+}
+html.tv-mode [aria-checked="true"]:focus,
+html.tv-mode [aria-selected="true"]:focus {
+  box-shadow:
+    inset 0 -4px 0 var(--tv-focus),
+    0 0 0 2px var(--tv-focus-ring),
+    0 0 0 10px var(--tv-focus-glow);
+}
+
+/* 文字目標：原 App 大量自訂 class 用 9–13px 固定字級，
+   html font-size 只放大 rem（Tailwind），px 字級不會跟著大。
+   這裡把可操作元素的字級下限拉到接近根字級。 */
 html.tv-mode button,
 html.tv-mode summary,
 html.tv-mode [role="button"],
 html.tv-mode [role="tab"],
+html.tv-mode [role="menuitem"],
+html.tv-mode [role="menuitemradio"],
+html.tv-mode [role="option"],
 html.tv-mode label[data-tv-label] {
-  min-height: 48px;
+  min-height: var(--tv-target);
+  font-size: 0.95rem;
+  line-height: 1.35;
 }
 
 html.tv-mode input,
 html.tv-mode select,
 html.tv-mode textarea {
   font-size: 1rem;
-  min-height: 48px;
+  min-height: var(--tv-target);
 }
 
 html.tv-mode input[type="range"] {
-  min-height: 32px;
+  min-height: 36px;
+}
+/* 進度/音量滑桿把手放大，焦點位置一眼可辨 */
+html.tv-mode input[type="range"]::-webkit-slider-thumb {
+  width: 22px !important;
+  height: 22px !important;
+  margin-top: -9px !important;
+  border: 3px solid var(--tv-focus-ring);
+}
+
+/* 勾選框/單選鈕放大並用高對比色，勾選狀態沙發距離可辨 */
+html.tv-mode input[type="checkbox"],
+html.tv-mode input[type="radio"] {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  accent-color: #b58900;
+  flex: none;
+}
+
+/* 停用元素不要淡到看不見（知道它存在、只是不能按） */
+html.tv-mode button:disabled,
+html.tv-mode input:disabled,
+html.tv-mode select:disabled {
+  opacity: 0.55 !important;
+}
+
+/* 輸入提示字對比拉高 */
+html.tv-mode input::placeholder,
+html.tv-mode textarea::placeholder {
+  color: #9aa3ad;
+  opacity: 1;
+}
+
+/* 內文字級下限（文章/簡介類固定 px 區塊） */
+html.tv-mode .article-body {
+  font-size: 1rem;
+  line-height: 1.8;
+}
+html.tv-mode .article-body a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 字幕：沙發距離字級＋黑底，::cue 舊 Chromium 已支援 */
+html.tv-mode video::cue {
+  font-size: 1.35rem;
+  line-height: 1.4;
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
 }
 
 /* 隱藏捲軸，TV 上靠焦點移動捲動 */
 html.tv-mode ::-webkit-scrollbar {
   width: 0;
   height: 0;
+}
+
+/* 減少動態：系統設定開啟時取消焦點放大與過場，避免暈眩/閃爍 */
+@media (prefers-reduced-motion: reduce) {
+  html.tv-mode :focus {
+    transform: none;
+  }
+  html.tv-mode *,
+  html.tv-mode *::before,
+  html.tv-mode *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* 強制色彩（Windows 高對比等）：焦點框改用系統 Highlight，確保可見 */
+@media (forced-colors: active) {
+  html.tv-mode :focus {
+    outline: 4px solid Highlight !important;
+    box-shadow: none;
+    forced-color-adjust: none;
+  }
 }
 
 /* KM1 舊 WebView（Chromium <105 無 :has、<86 無 :focus-visible）fallback：
@@ -72,16 +241,22 @@ html.tv-mode ::-webkit-scrollbar {
   }
 }
 
-/* 播放層操作提示（快轉/音量/倍速/字幕），沙發距離可讀 */
+/* 播放層操作提示（快轉/音量/倍速/字幕/字體級別），沙發距離可讀，
+   寬度不超出 overscan 安全區 */
 #tv-osd {
   position: fixed;
   left: 50%;
   bottom: 12%;
   transform: translateX(-50%);
-  background: rgba(0, 0, 0, 0.78);
+  max-width: 84vw;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.85);
   color: #fff;
-  font-size: 30px;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.35;
   padding: 14px 34px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
   border-radius: 14px;
   opacity: 0;
   pointer-events: none;
@@ -89,3 +264,52 @@ html.tv-mode ::-webkit-scrollbar {
   z-index: 9998;
 }
 #tv-osd.show { opacity: 1; }
+
+/* 螢幕鍵盤 overlay（tv.ts openTvKeyboard）：底部半屏、大鍵、沙發距離可讀 */
+#tv-keyboard {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 9997;
+  background: rgba(12, 12, 14, 0.97); color: #fff;
+  padding: 18px 48px 28px; padding-left: var(--tv-safe-x, 48px); padding-right: var(--tv-safe-x, 48px);
+  border-top: 3px solid rgba(255, 255, 255, 0.3);
+}
+#tv-kb-preview {
+  font-size: 30px; font-weight: 700; min-height: 44px; margin-bottom: 6px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tv-kb-hint { font-size: 16px; color: #b8bec7; margin-bottom: 10px; }
+.tv-kb-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.tv-kb-row button {
+  min-width: 64px; min-height: 56px; padding: 6px 14px;
+  font-size: 24px; background: #26282e; color: #fff;
+  border: 2px solid rgba(255, 255, 255, 0.25); border-radius: 10px; cursor: pointer;
+}
+.tv-kb-history button { font-size: 20px; min-height: 48px; background: #1d2b3a; }
+.tv-kb-actions button { font-size: 20px; min-width: 96px; background: #33363f; }
+
+/* Feed 上下切換 pager（tv.ts ensureFeedPager 注入，掛 body）：
+   只在 tv-mode 顯示，右側中段、避開右下動作列與 overscan 安全區；
+   clean 模式淡出、聚焦浮現。 */
+#tv-feed-pager { display: none; }
+html.tv-mode #tv-feed-pager {
+  position: fixed;
+  right: 48px;
+  right: var(--tv-safe-x);
+  top: 32%;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+html.tv-mode #tv-feed-pager button {
+  width: 64px;
+  height: 64px;
+  min-height: 64px;
+  border-radius: 50%;
+  background: rgba(17, 21, 26, 0.72);
+  color: #fff;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  font-size: 24px;
+  cursor: pointer;
+}
+html.tv-mode #tv-feed-pager.tv-feed-clean { opacity: 0; }
+html.tv-mode #tv-feed-pager.tv-feed-clean:focus-within { opacity: 1; }
