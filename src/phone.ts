@@ -151,29 +151,43 @@ function phoneHomeShuffle() {
   });
   /* 沉浸式首頁佇列本體已逐批 shuffle，DOM 摸不到佇列；
      在 Feed pager 加亂數跳支，走原上下切換邏輯隨機前進 3–10 支。 */
-  const pager = document.getElementById("phone-feed-pager");
-  if (pager && !pager.querySelector(".phone-feed-random")) {
+  const feed = phoneFeedRoot();
+  if (feed && !document.querySelector(".phone-feed-random")) {
     const b = phoneBtn("🎲", () => phoneFeedRandomJump());
     b.classList.add("phone-feed-random");
     b.setAttribute("aria-label", "亂數跳一支");
-    pager.appendChild(b);
+    document.body.appendChild(b);
   }
+}
+function phoneFeedRoot(): HTMLElement | null {
+  const roots = Array.from(document.querySelectorAll<HTMLElement>(".hg-player-ui.mode-preview"));
+  for (let i = roots.length - 1; i >= 0; i--) {
+    const r = roots[i].getBoundingClientRect();
+    if (r.width < 200 || r.height < 100) continue;
+    if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
+    if (getComputedStyle(roots[i]).visibility === "hidden") continue;
+    return roots[i];
+  }
+  return null;
+}
+function phoneFeedTitle(root: HTMLElement): string {
+  return root.querySelector(".hg-preview-copy h1")?.textContent?.trim() || "";
 }
 let phoneJumping = false;
 function phoneFeedRandomJump() {
   if (phoneJumping) return;
-  const root = feedRoot();
+  const root = phoneFeedRoot();
   if (!root) return;
   phoneJumping = true;
   const steps = 3 + Math.floor(Math.random() * 8);
   let done = 0;
   osd("亂數推播中…");
   const timer = window.setInterval(() => {
-    const r = feedRoot();
+    const r = phoneFeedRoot();
     if (!r || done >= steps) {
       window.clearInterval(timer);
       phoneJumping = false;
-      if (r) osd("🎲 " + (feedTitle(r) || "亂數推播"));
+      if (r) osd("🎲 " + (phoneFeedTitle(r) || "亂數推播"));
       return;
     }
     done++;
